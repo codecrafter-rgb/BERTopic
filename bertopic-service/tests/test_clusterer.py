@@ -209,3 +209,32 @@ class TestCluster:
     def test_rejects_empty_corpus(self):
         with pytest.raises(ClusterError, match="empty"):
             cluster([], np.zeros((0, DIMENSIONS), dtype=np.float32), [], ClusterOptions())
+
+    def test_survives_a_corpus_with_no_outliers(self):
+        """`reduce_outliers` raises when HDBSCAN assigned no -1 labels.
+
+        That is a *good* outcome — a cleanly separated corpus — but BERTopic
+        signals it with `ValueError("No outliers to reduce.")`. Unguarded, this
+        surfaced as HTTP 500 and the app silently fell back to UPGMA, so the
+        feature would have appeared to do nothing on exactly the data where it
+        works best.
+
+        Found by an end-to-end wire check against a running service; neither
+        unit suite covered it because both stopped short of a real HTTP call.
+        """
+        documents, matrix = make_corpus(groups=3, per_group=8)
+
+        result = cluster(
+            documents,
+            matrix,
+            [],
+            ClusterOptions(reduce_outliers="embeddings", min_topic_size=3),
+        )
+
+        assert len(result.topics) > 0
+        # The synthetic groups are well separated, so HDBSCAN is expected to
+        # produce no noise here — which is precisely the path that used to throw.
+        assert all(-1 not in t["memberIndices"] for t in result.topics)
+        assert sorted(
+            index for t in result.topics for index in t["memberIndices"]
+        ) == list(range(len(documents)))

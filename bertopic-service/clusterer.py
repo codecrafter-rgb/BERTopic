@@ -233,13 +233,19 @@ def cluster(
         # to their nearest topic is what the app's current UPGMA path effectively
         # does by construction (every keyword lands somewhere), so skipping this
         # would look like a regression in cluster coverage.
-        topics = model.reduce_outliers(
-            list(documents),
-            topics,
-            strategy=options.reduce_outliers,
-            embeddings=embeddings,
-        )
-        topics = list(topics)
+        #
+        # Guarded because `reduce_outliers` raises `No outliers to reduce.` when
+        # HDBSCAN assigned none — which is a *good* outcome, not a failure. A
+        # cleanly separated corpus has no -1 labels, and without this check that
+        # success would surface as a 500 and silently fall back to UPGMA.
+        if -1 in topics:
+            topics = model.reduce_outliers(
+                list(documents),
+                topics,
+                strategy=options.reduce_outliers,
+                embeddings=embeddings,
+            )
+            topics = list(topics)
 
     return ClusterResult(
         topics=_assemble_topics(model, topics, documents),
