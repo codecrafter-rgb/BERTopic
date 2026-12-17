@@ -27,18 +27,66 @@ from __future__ import annotations
 import base64
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 import numpy as np
-from bertopic import BERTopic
-from hdbscan import HDBSCAN
-from sklearn.feature_extraction.text import CountVectorizer
-from umap import UMAP
+
+if TYPE_CHECKING:
+    # Type-only. The runtime import happens inside `_load_backend()` so that an
+    # idle container does not pay for it — see the note there.
+    from bertopic import BERTopic
 
 # int8 vectors are stored by the app as one byte per dimension, scaled by 127 and
 # L2-normalised before quantisation (see `embeddingInt8.ts`). Dividing by the same
 # constant restores a unit vector, so cosine similarity is a plain dot product.
 INT8_SCALE = 127.0
+
+# Cached handles for the lazily-imported backend.
+_BACKEND: dict[str, Any] | None = None
+
+
+def is_backend_loaded() -> bool:
+    """Whether the clustering stack has been imported.
+
+    Exposed so `/health` can distinguish a fresh container (~120 MB) from one that
+    has served a request and is carrying the full stack (~330 MB).
+    """
+    return _BACKEND is not None
+
+
+def _load_backend() -> dict[str, Any]:
+    """Import the clustering stack on first use, not at module load.
+
+    Measured on this image: importing `bertopic` (which pulls umap, hdbscan and
+    numba) takes resident memory from ~110 MB to ~324 MB. An idle container serves
+    only `/health`, which touches none of it, so paying that at startup means a
+    service sitting at 330 MB to answer one boolean.
+
+    Deferring it moves the cost to the first clustering request, where it is
+    already hidden behind numba's JIT warm-up. The trade is a slightly slower
+    first request in exchange for ~210 MB of idle RSS, which is the difference
+    between a small Railway instance and a large one.
+
+    Import failures surface here rather than at container start, so a broken
+    dependency shows up as a 500 on the first request instead of a crash loop —
+    acceptable because the app falls back to UPGMA when this service fails.
+    """
+    global _BACKEND
+    if _BACKEND is not None:
+        return _BACKEND
+
+    from bertopic import BERTopic
+    from hdbscan import HDBSCAN
+    from sklearn.feature_extraction.text import CountVectorizer
+    from umap import UMAP
+
+    _BACKEND = {
+        "BERTopic": BERTopic,
+        "HDBSCAN": HDBSCAN,
+        "CountVectorizer": CountVectorizer,
+        "UMAP": UMAP,
+    }
+    return _BACKEND
 
 
 class ClusterError(Exception):
@@ -180,6 +228,14 @@ def cluster(
         raise ClusterError("documents is empty")
     if len(documents) < options.min_topic_size * 2:
         return _singleton_result(documents, options, started)
+
+    # Loaded here rather than at module import: ~210 MB of RSS that an idle
+    # container serving /health never needs.
+    backend = _load_backend()
+    UMAP = backend["UMAP"]
+    HDBSCAN = backend["HDBSCAN"]
+    CountVectorizer = backend["CountVectorizer"]
+    BERTopic = backend["BERTopic"]
 
     umap_model = UMAP(
         n_neighbors=min(options.n_neighbors, len(documents) - 1),

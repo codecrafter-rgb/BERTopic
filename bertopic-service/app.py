@@ -93,11 +93,19 @@ def health() -> dict[str, Any]:
 
     Reports the version rather than a bare 200 so a deploy that silently
     installed a different BERTopic is visible without running a clustering job.
+
+    `backendLoaded` says whether the clustering stack has been imported yet. It is
+    false on a freshly started container and stays false until the first request:
+    the import costs ~210 MB of RSS, so it is deferred until something actually
+    needs it. A true value means the container is already carrying that memory.
     """
+    from clusterer import is_backend_loaded
+
     return {
         "status": "ok",
         "serviceVersion": SERVICE_VERSION,
         "modelVersion": BERTopic_MODEL_VERSION,
+        "backendLoaded": is_backend_loaded(),
     }
 
 
