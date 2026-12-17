@@ -1,0 +1,16 @@
+# Test-only dependencies.
+#
+# Installed into the SAME virtualenv as requirements.txt — never a second one.
+# One interpreter per service: a test venv that differs from the runtime venv is
+# how "passes locally, fails in the container" happens, because the test run is
+# then validating a different dependency set than production uses.
+#
+#   python3 -m venv .venv
+#   .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+#   .venv/bin/python -m pytest tests/ -q
+
+pytest==8.4.2
+
+# Required by fastapi.testclient.TestClient. Pinned because the TestClient
+# behaviour changed across httpx majors (0.28 dropped the `app=` shortcut).
+httpx==0.28.1
