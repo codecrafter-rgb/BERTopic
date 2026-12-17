@@ -26,7 +26,11 @@ RUN apt-get update \
 
 WORKDIR /service
 
-COPY requirements.txt .
+# Paths are prefixed with `bertopic-service/` because Railway builds from the
+# repository root, not from this directory — the repo is a BERTopic fork and the
+# service lives in a subdirectory. `railway.json` at the root points the builder
+# at this file.
+COPY bertopic-service/requirements.txt .
 
 # bertopic without its dependency resolution, then everything it actually needs.
 # The two `requires ... not installed` warnings pip prints are expected:
@@ -40,7 +44,7 @@ RUN pip install --no-deps bertopic==0.17.4 \
 RUN apt-get purge -y --auto-remove build-essential \
     && rm -rf /root/.cache /tmp/*
 
-COPY app.py clusterer.py ./
+COPY bertopic-service/app.py bertopic-service/clusterer.py ./
 
 # Non-root. The service reads nothing from disk and writes nothing.
 RUN useradd --create-home --uid 10001 service \
